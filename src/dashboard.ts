@@ -123,7 +123,8 @@ export async function startDashboard(port = 4318) {
     // Preflight uses the runner's current files/Notion reads. The browser is shared across jobs.
     if (!context && !opening) {
       opening = chromium.launchPersistentContext(path.resolve('.browser'), {
-        headless: false, viewport: { width: 1366, height: 900 }, acceptDownloads: false
+        headless: false, viewport: { width: 1366, height: 900 }, acceptDownloads: false,
+        ...(process.env.FORMWRIGHT_BROWSER_CHANNEL ? { channel: process.env.FORMWRIGHT_BROWSER_CHANNEL } : {})
       }).then(created => {
         context = created;
         created.once('close', () => { if (context === created) context = undefined; });

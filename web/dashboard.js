@@ -94,7 +94,7 @@ function visibleJobs() {
     (collection==='removed' ? job.removed : !job.removed) &&
     (collection!=='queue' || ['queued','running'].includes(job.task?.state)) &&
     (collection!=='attention' || attention(job)) && (collection!=='completed' || complete(job)) &&
-    (!filter || status(job)===filter) && JSON.stringify([job.url,job.notion?.title,job.notion?.company,job.sources,job.tracking?.status,status(job)]).toLowerCase().includes(query));
+    (!filter || status(job)===filter) && JSON.stringify([job.url,job.title,job.notion?.title,job.notion?.company,job.sources,job.tracking?.status,status(job)]).toLowerCase().includes(query));
 }
 function showCollection(value) {
   collection=value; pageIndex=0; $('search').value=''; $('status').value=''; renderApplications();
@@ -131,7 +131,7 @@ function renderApplications() {
     const cached=rowCache.get(job.url);
     if(cached?.signature===signature){desired.push(...cached.nodes);continue;}
     const nodes=[];
-    const name=job.notion?.title || new URL(job.url).hostname,row=el('tr');row.className='application-row';row.dataset.url=job.url;row.dataset.selected=String(job.task?.state==='queued');
+    const name=job.notion?.title || job.title || new URL(job.url).hostname,row=el('tr');row.className='application-row';row.dataset.url=job.url;row.dataset.selected=String(job.task?.state==='queued');
     const checkCell=el('td'),check=el('input');check.type='checkbox';check.checked=['queued','running'].includes(job.task?.state);check.disabled=busy || rowBusy || locked || (job.retryBlocked && !check.checked);
     check.dataset.focus='select:'+job.url;check.setAttribute('aria-label','Include '+name+' in autofill queue');
     check.addEventListener('change',()=>command('selection',{urls:[job.url],selected:check.checked},job.url));const checkLabel=el('label',undefined,'queue-check');checkLabel.append(check);checkCell.append(checkLabel);
@@ -204,6 +204,8 @@ function renderQuestions(job,target) {
 function renderManagement(job,target) {
   target.append(el('p',[new URL(job.url).hostname,...job.sources,time(job.task?.updatedAt || job.result?.timestamp)].join(' · '),'muted'));
   if(job.result?.message && !attention(job))target.append(el('p',job.result.message));
+  if(job.resumePath)target.append(el('p','Mapped resume: '+job.resumePath,'muted'));
+  if(job.reviewFlags?.length){const review=el('details',undefined,'config-block');review.append(el('summary','Resume coverage report flags ('+job.reviewFlags.length+')'));const list=el('ul');for(const flag of job.reviewFlags)list.append(el('li',flag));review.append(list);target.append(review);}
   target.append(link(job.url,'Open application ↗'));
   if(job.notion?.pageUrl)target.append(document.createTextNode(' · '),link(job.notion.pageUrl,'Open in Notion ↗'));
   if(!job.removed){

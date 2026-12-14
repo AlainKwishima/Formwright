@@ -48,6 +48,7 @@ config/profile.json
 config/answers.json
 config/simplify-rules.json
 data/jobs.txt
+data/job-metadata.json
 resumes/
 output/
 

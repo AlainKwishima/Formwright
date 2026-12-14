@@ -31,6 +31,7 @@ Open **Answers & profile** and review the values before running an application. 
 Choose either source, or use both:
 
 - **Manual links:** click **Add links**, paste direct employer job/application URLs, one per line, then click **Add to queue**. Valid links are saved and selected. Nothing starts until you click **Run queue**. Search pages and board homepages are not application targets.
+- **Role-specific résumé mapping:** for a local file queue, optional `data/job-metadata.json` can map each exact job URL to its title and résumé under `resumes/`. The dashboard shows the mapped file and any coverage-report flags, and uses that résumé for that job. See `data/job-metadata.example.json`.
 - **Notion:** follow the [Notion setup guide](NOTION.md), then click **Sync**. Notion is optional and needs your own integration token. New synced jobs appear unselected. A connected Answer Bank supplies only nonempty **Confirmed** answers with **Auto-fill OK** checked; those approved answers take precedence over equivalent local answers.
 
 Manual links stay local; adding one does not create a Notion record. Notion jobs are rechecked before each application starts. If a source refresh fails, resolve the error and sync again before retrying.

@@ -1,0 +1,9 @@
+{
+  "https://jobs.example.com/openings/123": {
+    "title": "Example Engineering Manager",
+    "resumePath": "resumes/example-engineering-manager.pdf",
+    "reviewFlags": [
+      "Example: confirm the tailored résumé contains only verified claims."
+    ]
+  }
+}

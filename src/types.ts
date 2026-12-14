@@ -39,6 +39,8 @@ export interface Profile {
   github?: string;
   website?: string;
   resumePath: string;
+  /** When true, reject any job without an explicit role-specific resume mapping. */
+  requireJobResumeMapping?: boolean;
   experience?: Employment[];
   education?: Education[];
   websites?: string[];
@@ -56,6 +58,10 @@ export type ATS = string;
 export type Status = 'submitted' | 'ready_for_review' | 'needs_answers' | 'needs_verification' | 'skipped' | 'error';
 export interface QueuedJob {
   url: string;
+  /** Local job-specific metadata loaded from data/job-metadata.json. */
+  title?: string;
+  resumePath?: string;
+  reviewFlags?: string[];
   notion?: { pageId: string; pageUrl?: string; lastEditedTime?: string; title?: string; company?: string; status?: string; lifecycle?: string; statusOptions?: string[]; lifecycleOptions?: string[] };
 }
 export interface JobResult {

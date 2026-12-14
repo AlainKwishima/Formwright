@@ -16,8 +16,8 @@ type Task = { job: QueuedJob; state: 'queued' | 'running' | 'done' | 'error' | '
 type Persisted = { version: 1; manual: QueuedJob[]; tasks: Task[]; advance: boolean; autofill?: AutofillSettings; concurrency?: number; tracked?: QueuedJob[]; removed?: string[]; responses?: Record<string, AnswerBank>; tracking?: Record<string, { status?: string; lifecycle?: string }> };
 export type Processor = (job: QueuedJob, advance: boolean, onInputs: (profile: Profile, answers: AnswerSnapshot) => void, autofill: AutofillSettings, applicationAnswers?: AnswerBank) => Promise<JobResult | undefined>;
 const alphabetical = (a: QueuedJob, b: QueuedJob) =>
-  (a.notion?.company || a.notion?.title || new URL(a.url).hostname).localeCompare(b.notion?.company || b.notion?.title || new URL(b.url).hostname, 'en', { sensitivity: 'base', numeric: true }) ||
-  (a.notion?.title || '').localeCompare(b.notion?.title || '', 'en', { sensitivity: 'base', numeric: true }) || a.url.localeCompare(b.url, 'en');
+  (a.notion?.company || a.notion?.title || a.title || new URL(a.url).hostname).localeCompare(b.notion?.company || b.notion?.title || b.title || new URL(b.url).hostname, 'en', { sensitivity: 'base', numeric: true }) ||
+  (a.notion?.title || a.title || '').localeCompare(b.notion?.title || b.title || '', 'en', { sensitivity: 'base', numeric: true }) || a.url.localeCompare(b.url, 'en');
 const now = () => new Date().toISOString();
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -198,7 +198,7 @@ export class DashboardState {
     const jobs: QueuedJob[] = urls.map(url => {
       const key = jobKey(url), existing = known.find(job => job.url === key);
       // Pasting a known Notion link must not bypass live source revalidation.
-      return { url: key, ...(existing?.notion ? { notion: existing.notion } : {}) };
+      return { url: key, ...(existing?.title ? { title: existing.title } : {}), ...(existing?.resumePath ? { resumePath: existing.resumePath } : {}), ...(existing?.reviewFlags ? { reviewFlags: existing.reviewFlags } : {}), ...(existing?.notion ? { notion: existing.notion } : {}) };
     }); // Validate entire batch before modifying it.
     for (const job of jobs) this.removed.delete(jobKey(job.url));
     let added = 0;
@@ -231,9 +231,13 @@ export class DashboardState {
     const jobs = url === undefined ? view.applications : view.applications.filter(job => job.url === jobKey(String(url)));
     if (url !== undefined && !jobs.length) throw new Error('Application is not tracked. Add its URL first.');
     const eligible = jobs.filter(job => !job.retryBlocked);
-    const result = await this.enqueue(eligible.map(({ url, notion }) => ({ url, notion })));
+    const result = await this.enqueue(eligible.map(job => this.queueReference(job)));
     result.skipped += jobs.length - eligible.length;
     return result;
+  }
+
+  private queueReference(job: QueuedJob): QueuedJob {
+    return { url: job.url, ...(job.title ? { title: job.title } : {}), ...(job.resumePath ? { resumePath: job.resumePath } : {}), ...(job.reviewFlags ? { reviewFlags: job.reviewFlags } : {}), ...(job.notion ? { notion: job.notion } : {}) };
   }
 
   private assertQueueEditable() {
@@ -250,7 +254,7 @@ export class DashboardState {
     if (jobs.length !== new Set(keys).size) throw new Error('One of these applications is no longer tracked. Refresh the list.');
     if (selected) {
       if (jobs.some(job => job.retryBlocked)) throw new Error('One of these applications is protected or no longer eligible. Review its row.');
-      return this.enqueue(jobs.map(({ url, notion }) => ({ url, notion })));
+      return this.enqueue(jobs.map(job => this.queueReference(job)));
     }
     this.tasks = this.tasks.filter(task => task.state !== 'queued' || !keys.includes(jobKey(task.job.url)));
     await this.save();
@@ -318,7 +322,7 @@ export class DashboardState {
       answers[question.label] = input.value.trim();
     }
     this.responses[job.url] = { ...this.responses[job.url], ...answers };
-    const result = await this.enqueue([{ url: job.url, notion: job.notion }]);
+    const result = await this.enqueue([this.queueReference(job)]);
     return { ...result, message: 'Answers saved for this application. Retry added to the queue; use Run queue when ready.' };
   }
 

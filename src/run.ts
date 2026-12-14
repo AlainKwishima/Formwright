@@ -70,10 +70,14 @@ export async function runJobs(args: Set<string>, options: {
   if (!profile.email || profile.email.endsWith('@example.com') || profile.firstName.startsWith('YOUR_')) {
     throw new Error('Fill config/profile.json with your verified information first.');
   }
+  if (profile.requireJobResumeMapping && jobs.some(job => !job.resumePath)) {
+    throw new Error('This profile requires a role-specific resume mapping. Add the job to data/job-metadata.json and refresh before running it.');
+  }
   const results = await loadResults();
   const context = options.context ?? await chromium.launchPersistentContext(path.resolve('.browser'), {
     headless: !visible, viewport: { width: 1366, height: 900 },
-    acceptDownloads: false
+    acceptDownloads: false,
+    ...(process.env.FORMWRIGHT_BROWSER_CHANNEL ? { channel: process.env.FORMWRIGHT_BROWSER_CHANNEL } : {})
   });
   let claims = activeEmployers.get(context);
   if (!claims) { claims = new Set(); activeEmployers.set(context, claims); }
@@ -94,8 +98,9 @@ export async function runJobs(args: Set<string>, options: {
         if (!currentProfile.email || currentProfile.email.endsWith('@example.com') || currentProfile.firstName.startsWith('YOUR_')) {
           throw new Error('Fill config/profile.json with your verified information first.');
         }
-        options.onInputs?.(currentProfile, currentAnswers);
-        yield { job, profile: currentProfile, answers: supplementalAnswers(currentAnswers.effective, options.applicationAnswers), sequence: ++processed };
+        const jobProfile = job.resumePath ? { ...currentProfile, resumePath: job.resumePath } : currentProfile;
+        options.onInputs?.(jobProfile, currentAnswers);
+        yield { job, profile: jobProfile, answers: supplementalAnswers(currentAnswers.effective, options.applicationAnswers), sequence: ++processed };
       }
     }
     await runConcurrent(preparedJobs(), concurrency, async ({ job, profile, answers, sequence }) => {

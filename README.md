@@ -12,6 +12,7 @@ Formwright uses Playwright to open application forms and fill supported fields f
 
 - **Reuse your details.** Save your profile, résumé path and answers to recurring application questions.
 - **Choose your queue.** Paste job links or import them from Notion, then select the applications you want to fill.
+- **Use the matching résumé.** Optional `data/job-metadata.json` can assign a role title, tailored résumé, and coverage-report review flags to each local job URL. See `data/job-metadata.example.json`.
 - **Fill application forms.** Open supported fields in a browser session and upload your résumé where supported.
 - **Handle missing answers.** See which applications need attention, add answers and queue a retry.
 - **Track your progress.** Record application statuses locally or sync them with your Notion pipeline.

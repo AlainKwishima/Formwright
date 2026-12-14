@@ -31,6 +31,7 @@ let server,browser;
 try {
   const { DashboardState }=await import('../dist/dashboard-state.js');
   const { createDashboardServer }=await import('../dist/dashboard.js');
+  const { NarrativeWorkflow }=await import('../dist/narrative.js');
   const { applicationQuestions, supplementalAnswers }=await import('../dist/application-answers.js');
   const { saveResult }=await import('../dist/storage.js');
   for(const name of ['config','data','output'])await mkdir(name);
@@ -97,7 +98,8 @@ try {
   await restored.addUrls(answeredUrl);assert.equal((await restored.view()).worker.queued,0,'Pasting an Applied URL cannot requeue it');
   // Keep two unresolved rows in the UI fixture to exercise inline errors and actual answer entry.
   await restored.updateTracking(answeredUrl,'status','New');await saveResult(missing);await restored.refresh();
-  server=createDashboardServer(restored);server.listen(0,'127.0.0.1');await once(server,'listening');
+  const narrative=new NarrativeWorkflow();await narrative.init();
+  server=createDashboardServer(restored,narrative);server.listen(0,'127.0.0.1');await once(server,'listening');
   const base=`http://127.0.0.1:${server.address().port}`;
   browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(7000);
   await page.goto(base);await page.locator('tr.application-row').first().waitFor();

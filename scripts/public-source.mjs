@@ -25,7 +25,12 @@ for(const file of files){if(!(await lstat(file)).isFile())throw Error(`Expected 
 // .gitignore does not protect already tracked files. Check the index too.
 let tracked=[];
 try{tracked=execFileSync('git',['ls-files','-z'],{cwd:root,stdio:['ignore','pipe','ignore']}).toString().split('\0').filter(Boolean);}catch(error){if(error.status!==128)throw error;}
-for(const file of tracked){if(forbidden.test(file))throw Error(`Private file is tracked by Git: ${file}`);let text;try{text=await readFile(file,'utf8');}catch{throw Error(`Tracked file unavailable for inspection: ${file}`);}inspect(file,text);}
+for(const file of tracked){if(forbidden.test(file))throw Error(`Private file is tracked by Git: ${file}`);let text;try{text=await readFile(file,'utf8');}catch(error){
+  if(error.code!=='ENOENT')throw Error(`Tracked file unavailable for inspection: ${file}`);
+  // Unstaged deletions still exist in the index; inspect that indexed version.
+  try{text=execFileSync('git',['show',`:${file}`],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']});}
+  catch{throw Error(`Tracked file unavailable for inspection: ${file}`);}
+}inspect(file,text);}
 console.log(`PASS: ${files.length} allowlisted public files inspected; ${tracked.length} tracked files checked. No personal data is copied from local config or output.`);
 if(process.argv.includes('--export')){
   const destination=path.join(root,'output','public-source-'+new Date().toISOString().replace(/[:.]/g,'-'));

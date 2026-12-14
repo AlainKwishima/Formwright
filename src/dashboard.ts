@@ -1,4 +1,3 @@
-import { checkLMStudio } from './local-resolver.js';
 import { createServer, type IncomingMessage } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +8,7 @@ import { DashboardState } from './dashboard-state.js';
 import { dashboardHTML, dashboardCSS, dashboardJS, themeJS } from './dashboard-ui.js';
 import { runJobs } from './run.js';
 import type { JobResult } from './types.js';
+import { NarrativeWorkflow } from './narrative.js';
 
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
   if (!request.headers['content-type']?.startsWith('application/json')) throw new Error('Expected application/json.');
@@ -22,7 +22,7 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   return value;
 }
 
-export function createDashboardServer(state: DashboardState) {
+export function createDashboardServer(state: DashboardState, narrative: NarrativeWorkflow) {
   const csrf = randomBytes(32).toString('hex');
   let mutations = Promise.resolve();
   return createServer(async (request, response) => {
@@ -47,7 +47,7 @@ export function createDashboardServer(state: DashboardState) {
         else if (pathname === '/dashboard.css') send(200, dashboardCSS, 'text/css');
         else if (pathname === '/theme.js') send(200, themeJS, 'text/javascript');
         else if (pathname === '/dashboard.js') send(200, dashboardJS, 'text/javascript');
-        else if (pathname === '/api/state') send(200, await state.view());
+        else if (pathname === '/api/state') send(200, { ...await state.view(), narrative: narrative.view() });
         else if (pathname === '/favicon.ico') { response.writeHead(204); response.end(); }
         else send(404, { error: 'Not found.' });
         return;
@@ -78,7 +78,23 @@ export function createDashboardServer(state: DashboardState) {
         if (pathname === '/api/retry-all') return state.retry();
         if (pathname === '/api/start') { await state.start(); return { message: 'Queue started.' }; }
         if (pathname === '/api/pause') { await state.pause(); return { message: 'Paused. Active applications can finish.' }; }
-        if (pathname === '/api/lmstudio/check') return checkLMStudio(body.autofill as import('./autofill-settings.js').AutofillSettings);
+        if (pathname === '/api/narrative/consent') {
+          await narrative.setConsent(body.enabled);
+          return { message: body.enabled === true ? 'External AI consent recorded.' : 'External AI consent revoked.' };
+        }
+        if (pathname === '/api/narrative/story') {
+          const story = await narrative.saveStory(body);
+          return { message: story.status === 'approved' ? 'Verified story approved.' : 'Story saved as pending review.', story };
+        }
+        if (pathname === '/api/narrative/story/delete') { await narrative.deleteStory(body.id); return { message: 'Story removed.' }; }
+        if (pathname === '/api/narrative/import') {
+          if (typeof body.url !== 'string') throw new Error('Choose an application with a mapped résumé.');
+          const job = (await state.view()).applications.find(item => item.url === body.url);
+          if (!job?.resumePath) throw new Error('This application has no mapped résumé. Set its résumé mapping before importing excerpts.');
+          return narrative.importResume(job.resumePath);
+        }
+        if (pathname === '/api/narrative/review') return narrative.reviewDraft(body);
+        if (pathname === '/api/narrative/draft/delete') { await narrative.deleteDraft(body.id); return { message: 'Draft record deleted.' }; }
         if (pathname === '/api/account') { await state.accountSettings(body); return { message: 'Account settings saved. Password stays hidden.' }; }
         if (pathname === '/api/settings') { await state.settings(body.advance, body.autofill, body.concurrency); return { message: 'Autofill settings saved.' }; }
         throw new Error('Unknown command.');
@@ -119,6 +135,9 @@ export async function startDashboard(port = 4318) {
   const releaseLock = await acquireLock();
   let context: BrowserContext | undefined;
   let opening: Promise<BrowserContext> | undefined;
+  const narrative = new NarrativeWorkflow();
+  try { await narrative.init(); }
+  catch (error) { await releaseLock(); throw error; }
   const state = new DashboardState(async (job, advance, onInputs, autofill, applicationAnswers) => {
     // Preflight uses the runner's current files/Notion reads. The browser is shared across jobs.
     if (!context && !opening) {
@@ -134,11 +153,12 @@ export async function startDashboard(port = 4318) {
     const active = context ?? await opening!;
     let result: JobResult | undefined;
     await runJobs(new Set(['--visible', ...(advance ? ['--advance'] : [])]), {
-      context: active, autofill, applicationAnswers, jobs: [job], waitForReview: false, onResult: value => { result = value; }, onInputs
+      context: active, autofill, applicationAnswers, jobs: [job], waitForReview: false, onResult: value => { result = value; }, onInputs,
+      onNarrativeAnswer: (currentJob, profile, field) => narrative.draftAndReview(currentJob, profile, field)
     });
     return result;
   });
-  const server = createDashboardServer(state);
+  const server = createDashboardServer(state, narrative);
   try {
     await state.init();
     await new Promise<void>((resolve, reject) => {

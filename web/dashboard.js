@@ -1,10 +1,10 @@
 const $ = id => document.getElementById(id);
-let state, busy = false, polling, fingerprint = '', autofillDirty = false, accountDirty = false;
+let state, busy = false, polling, fingerprint = '', accountDirty = false, consentPending = false;
 let collection = 'all', currentView = 'applications', pageIndex = 0;
 const pageSize = 50, pendingRows = new Map(), rowCache = new Map(), viewSignatures = new Map();
 let lastSourceSync = Date.now(), syncing = false, feedbackTimer;
 const dateFormatter = new Intl.DateTimeFormat(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
-const expanded = new Set(), questionPanels = new Set(), rowFeedback = new Map(), drafts = new Map();
+const expanded = new Set(), questionPanels = new Set(), rowFeedback = new Map(), drafts = new Map(), draftEdits = new Map();
 const names = {not_started:'Not started', queued:'Queued', running:'Autofilling', ready_for_review:'Ready for review', needs_answers:'Needs information', needs_verification:'Verify submission', submitted:'Submitted', error:'Error', interrupted:'Interrupted', skipped:'Skipped', done:'Finished'};
 const el = (tag, text, cls) => { const node = document.createElement(tag); if(text !== undefined) node.textContent = text; if(cls) node.className = cls; return node; };
 const time = value => value ? dateFormatter.format(new Date(value)) : '—';
@@ -37,12 +37,7 @@ async function command(route, body={}, rowUrl) {
     if(route==='add') { $('urls').value=''; $('add-box').hidden=true; }
     if(route==='settings' && body.autofill) autofillDirty=false;
     if(route==='account') { accountDirty=false; $('account-password').value=''; }
-    if(route==='lmstudio/check') {
-      $('lmstudio-status').textContent=result.message+' Connection check only; use eval:llm to test mappings.';
-      $('lmstudio-models').replaceChildren(...result.models.map(model=>{const option=el('option');option.value=model;return option;}));
-      if(!$('lmstudio-model').value && result.selectedModel){$('lmstudio-model').value=result.selectedModel;autofillDirty=true;}
-    }
-  } catch(err) { if(rowUrl) rowFeedback.set(rowUrl,{message:err.message,error:true}); else if(route==='add') { error('add-error',err.message); $('feedback').textContent=''; } else $('feedback').textContent=err.message; if(route==='lmstudio/check') $('lmstudio-status').textContent=err.message; }
+  } catch(err) { if(rowUrl) rowFeedback.set(rowUrl,{message:err.message,error:true}); else if(route==='add') { error('add-error',err.message); $('feedback').textContent=''; } else $('feedback').textContent=err.message; if(route.startsWith('narrative/')) $('story-status').textContent=err.message; }
   finally {
     // Let an earlier poll finish, then read state committed by this command.
     if(polling) await polling;
@@ -52,7 +47,7 @@ async function command(route, body={}, rowUrl) {
 }
 function render() {
   if(!state) return;
-  const signature=JSON.stringify([state.applications,state.worker,state.notion,state.file,state.answers,state.config,busy,[...pendingRows],[...rowFeedback]]);
+  const signature=JSON.stringify([state.applications,state.worker,state.notion,state.file,state.answers,state.config,state.narrative,busy,[...pendingRows],[...rowFeedback]]);
   if(signature===fingerprint) return;fingerprint=signature;
   const worker=state.worker;
   document.querySelector('.worker').dataset.running=String(worker.running);
@@ -69,8 +64,6 @@ function render() {
 
   $('concurrency').value=worker.concurrency;$('concurrency').disabled=busy || worker.running;
   $('advance').checked=worker.advance;$('advance').disabled=busy || worker.running;
-  if(!autofillDirty){$('autofill-mode').value=worker.autofill.mode;$('lmstudio-url').value=worker.autofill.baseUrl;$('lmstudio-model').value=worker.autofill.model;}
-  document.querySelectorAll('#autofill-form input,#autofill-form select,#autofill-form button').forEach(node=>node.disabled=busy || worker.running);
   document.querySelectorAll('[data-refresh],#add-form button').forEach(node=>node.disabled=busy || (node.hasAttribute('data-refresh') && syncing) || (node.closest('#add-form') && worker.running));
   $('app-count').textContent=state.applications.filter(job=>!job.removed).length;$('notion-count').textContent=state.notion.data.length;
   renderActiveView();
@@ -85,6 +78,7 @@ function render() {
   $('account-state').textContent=account.message || loginState;
   document.querySelectorAll('#account-form input,#account-form textarea,#account-form button').forEach(node=>node.disabled=busy || worker.running);
   $('file-state').textContent=state.file.error || state.file.data.length+' file URLs loaded · '+time(state.file.fetchedAt);
+  renderNarrative();
 }
 const complete = job => ['Applied','Rejected','Closed'].includes(job.tracking?.status) || job.tracking?.lifecycle==='Archived' || status(job)==='submitted';
 const attention = job => ['error','interrupted','needs_answers','needs_verification'].includes(status(job)) && !complete(job) && !job.removed;
@@ -159,7 +153,7 @@ function renderApplications() {
       const cell=el('td');cell.colSpan=5;const content=el('div',undefined,'detail-content');
       if(['error','interrupted'].includes(status(job))){const error=el('p',(['error','interrupted'].includes(job.task?.state) ? job.task.message : job.result?.message) || 'Autofill stopped. Review this application, then add it to the queue to retry.','error');error.setAttribute('role','alert');content.append(error);}
       if(status(job)==='needs_verification')content.append(el('p',job.result?.message || 'Review the employer page to verify whether this application was submitted. Autofill is locked to prevent duplicate submissions.','notice'));
-      const modelError=job.result?.autofill?.events?.find(event=>event.status==='error');if(modelError)content.append(el('p','LM Studio: '+modelError.reason,'error'));
+      const modelError=job.result?.autofill?.events?.find(event=>event.status==='error');if(modelError)content.append(el('p','Answer matching: '+modelError.reason,'error'));
       if(job.questions?.length && attention(job)) renderQuestions(job,content);
       else if(status(job)==='needs_answers' && attention(job))content.append(el('p',job.result?.message || 'Additional information is needed to proceed. Open the application to complete the manual step.','notice'));
       if(job.retryBlocked && !job.removed)content.append(el('p','Autofill unavailable: '+(names[job.blockedReason] || job.blockedReason)+'.','muted'));
@@ -228,6 +222,57 @@ function renderAnswers() {
   for(const entry of entries){const row=el('tr');row.append(el('td',entry.question),el('td',entry.answer),el('td',entry.source));body.append(row);}
   if(!entries.length)empty(body,3,query ? 'No answers match this search.' : state.answers.error ? 'Answers unavailable. Resolve the source error before autofilling.' : 'No approved answers loaded. Configure the Notion Answer Bank or config/answers.json.');
 }
+function renderNarrative() {
+  const data=state?.narrative;
+  if(!data)return;
+  $('narrative-provider').textContent=`OpenRouter API key: ${data.keyConfigured ? 'configured' : 'missing (set OPENROUTER_API_KEY before starting Formwright)'} · Model: ${data.modelConfigured ? 'configured' : 'missing (set OPENROUTER_MODEL)'} · Requests today: ${data.usage?.requests || 0}/200${data.error ? ' · '+data.error : ''}`;
+  if(!consentPending && document.activeElement!==$('external-ai-consent'))$('external-ai-consent').checked=!!data.consent;
+  const appSelect=$('story-resume-job'), previous=appSelect.value;
+  appSelect.replaceChildren(new Option('Choose an application',''));
+  for(const job of state.applications.filter(job=>job.resumePath && !job.removed))appSelect.append(new Option(job.notion?.title || job.title || new URL(job.url).hostname,job.url));
+  if([...appSelect.options].some(option=>option.value===previous))appSelect.value=previous;
+  const reviews=$('draft-review-list');
+  for(const input of reviews.querySelectorAll('textarea[data-draft-id]'))draftEdits.set(input.dataset.draftId,input.value);
+  reviews.replaceChildren();
+  const pending=(data.drafts || []).filter(draft=>draft.status==='pending');
+  if(!pending.length)reviews.append(el('p','No drafts waiting for review.','muted'));
+  for(const draft of pending){
+    const card=el('article',undefined,'narrative-card'),title=el('h4',draft.applicationTitle || 'Application narrative');
+    card.append(title,el('p',draft.question,'narrative-question'),el('p','Evidence: '+(draft.sourceTitle || 'approved context'),'muted'));
+    const label=el('label','Review or edit the draft'),answer=el('textarea');answer.rows=5;answer.maxLength=6000;answer.dataset.draftId=draft.id;answer.value=draftEdits.has(draft.id) ? draftEdits.get(draft.id) : draft.answer;answer.setAttribute('aria-label','Draft answer for '+draft.question);answer.addEventListener('input',()=>draftEdits.set(draft.id,answer.value));label.append(answer);card.append(label);
+    const actions=el('div',undefined,'actions');
+    actions.append(rowButton('Approve & use',()=>command('narrative/review',{id:draft.id,action:'approve',answer:answer.value}),!data.consent));
+    actions.append(rowButton('Skip · answer manually',()=>command('narrative/review',{id:draft.id,action:'skip'})));
+    card.append(actions);reviews.append(card);
+  }
+  const history=$('draft-history-list');history.replaceChildren();
+  const completed=(data.drafts || []).filter(draft=>draft.status!=='pending').slice().reverse();
+  if(!completed.length)history.append(el('p','No reviewed drafts yet.','muted'));
+  for(const draft of completed){
+    const card=el('article',undefined,'narrative-card');
+    card.append(el('div',`${draft.status==='approved' ? 'Approved' : draft.status==='error' ? 'Draft failed' : 'Skipped'} · ${draft.applicationTitle || 'Application'}`,'badge '+(draft.status==='approved' ? 'ready_for_review' : draft.status==='error' ? 'error' : 'needs_answers')),el('p',draft.question,'narrative-question'));
+    const text=draft.reviewedAnswer || draft.answer;
+    if(text)card.append(el('p',text,'story-excerpt'));
+    if(draft.error)card.append(el('p',draft.error,'muted'));
+    card.append(rowButton('Delete draft record',()=>command('narrative/draft/delete',{id:draft.id})));
+    history.append(card);
+  }
+  const list=$('story-list');list.replaceChildren();
+  if(!(data.stories || []).length)list.append(el('p','No story excerpts yet. Import from a mapped résumé or add a verified story below.','muted'));
+  for(const story of data.stories || []){
+    const card=el('article',undefined,'narrative-card'),title=el('h4',story.title),status=el('span',story.status==='approved' ? 'Approved' : 'Needs review','badge '+(story.status==='approved' ? 'ready_for_review' : 'needs_answers'));
+    const heading=el('div',undefined,'actions');heading.append(title,status);card.append(heading,el('p',story.source || 'Manually added','muted'),el('p',story.text,'story-excerpt'));
+    if(story.tags?.length)card.append(el('p','Topics: '+story.tags.join(', '),'muted'));
+    const actions=el('div',undefined,'actions');
+    actions.append(rowButton('Edit',()=>{
+      $('story-id').value=story.id;$('story-title').value=story.title;$('story-tags').value=(story.tags || []).join(', ');$('story-source').value=story.source || '';$('story-text').value=story.text;
+      storyEditing=true;$('story-cancel').hidden=false;$('story-form').querySelector('button[type="submit"]').textContent='Save changes';$('story-title').focus();
+    }));
+    if(story.status!=='approved')actions.append(rowButton('Approve story',()=>command('narrative/story',{...story,approve:true})));
+    actions.append(rowButton('Remove',()=>{if(confirm('Remove this story from the local story bank?'))command('narrative/story/delete',{id:story.id});}));
+    card.append(actions);list.append(card);
+  }
+}
 function saveTracking(job,field,value){
   const expected=job.tracking?.[field] || '';
   if(value!==expected)command('tracking',{url:job.url,field,value,expected},job.url);
@@ -241,18 +286,19 @@ function trackingSelect(job,field,label){
   select.addEventListener('change',()=>saveTracking(job,field,select.value));return select;
 }
 function renderActiveView(){
-  const key=currentView==='applications' ? null : JSON.stringify(currentView==='notion' ? state.notion : state.answers);
+  const key=currentView==='applications' ? null : JSON.stringify(currentView==='notion' ? state.notion : currentView==='answers' ? state.answers : state.narrative);
   if(key && viewSignatures.get(currentView)===key)return;
   if(currentView==='applications')renderApplications();
   else if(currentView==='notion')renderNotion();
   else if(currentView==='answers')renderAnswers();
+  else if(currentView==='narrative')renderNarrative();
   if(key)viewSignatures.set(currentView,key);
 }
 function showView(name){
   currentView=name;
   document.querySelectorAll('[data-tab]').forEach(node=>{if(node.dataset.tab===name)node.setAttribute('aria-current','page');else node.removeAttribute('aria-current');});
   document.querySelectorAll('.view').forEach(view=>view.hidden=view.id!==name);
-  $('view-name').textContent={applications:'Applications',notion:'Notion pipeline',answers:'Answers & profile',settings:'Configuration',help:'How to use'}[name];
+  $('view-name').textContent={applications:'Applications',notion:'Notion pipeline',answers:'Answers & profile',narrative:'Story bank & AI',settings:'Configuration',help:'How to use'}[name];
   if(state)renderActiveView();
 }
 document.querySelectorAll('[data-tab]').forEach(button=>button.addEventListener('click',()=>showView(button.dataset.tab)));
@@ -266,10 +312,17 @@ $('concurrency').addEventListener('change',()=>{const concurrency=Number($('conc
 $('account-form').addEventListener('input',()=>{accountDirty=true;});
 $('account-form').addEventListener('submit',event=>{event.preventDefault();command('account',{enabled:$('account-enabled').checked,allowSignup:$('account-signup').checked,username:$('account-username').value,password:$('account-password').value,allowedHosts:$('account-hosts').value.split(/[\s,]+/).filter(Boolean)});});
 $('advance').addEventListener('change',()=>command('settings',{advance:$('advance').checked}));
-function autofillInput(){return {...state.worker.autofill,mode:$('autofill-mode').value,baseUrl:$('lmstudio-url').value,model:$('lmstudio-model').value};}
-$('autofill-form').addEventListener('input',()=>{autofillDirty=true;});
-$('autofill-form').addEventListener('submit',event=>{event.preventDefault();command('settings',{autofill:autofillInput()});});
-$('lmstudio-check').addEventListener('click',()=>command('lmstudio/check',{autofill:autofillInput()}));
+$('external-ai-consent').addEventListener('change',async()=>{const enabled=$('external-ai-consent').checked;consentPending=true;await command('narrative/consent',{enabled});consentPending=false;fingerprint='';render();});
+$('story-import').addEventListener('click',()=>{
+  if(!$('story-resume-job').value){$('story-status').textContent='Choose an application with a mapped résumé first.';return;}
+  command('narrative/import',{url:$('story-resume-job').value});
+});
+$('story-form').addEventListener('submit',event=>{
+  event.preventDefault();
+  command('narrative/story',{id:$('story-id').value || undefined,title:$('story-title').value,text:$('story-text').value,tags:$('story-tags').value.split(',').map(tag=>tag.trim()).filter(Boolean),source:$('story-source').value || 'Manually added'});
+  $('story-form').reset();$('story-id').value='';$('story-cancel').hidden=true;$('story-form').querySelector('button[type="submit"]').textContent='Save as pending';storyEditing=false;
+});
+$('story-cancel').addEventListener('click',()=>{$('story-form').reset();$('story-id').value='';$('story-cancel').hidden=true;$('story-form').querySelector('button[type="submit"]').textContent='Save as pending';storyEditing=false;});
 $('search').addEventListener('input',()=>{pageIndex=0;renderApplications();});$('status').addEventListener('change',()=>{pageIndex=0;renderApplications();});$('answer-search').addEventListener('input',renderAnswers);
 function visiblePage(){return visibleJobs().slice(pageIndex*pageSize,(pageIndex+1)*pageSize);}
 $('page-prev').addEventListener('click',()=>{pageIndex--;renderApplications();});

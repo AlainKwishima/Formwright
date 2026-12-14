@@ -71,7 +71,7 @@ For CLI use, copy `config/credentials.example.json` to `config/credentials.json`
 
 Use the **login page’s hostname**, which may differ from the job website. Only HTTPS is allowed. An exact hostname allows that host; `*.example.com` allows its subdomains, excluding `example.com` itself. Add other account providers explicitly. Unlisted redirects, embedded account frames and form-post destinations stop for review before credentials are filled.
 
-Credentials are stored locally in `config/credentials.json` with owner-only file permissions (0600) and are Git-ignored. This is a local plaintext file, **not Keychain storage**. The dashboard never returns the password in state or save responses. Credentials do not go into the answer bank, LLM, result messages, or authentication error reports. No credentials are configured by default. Configuration displays login availability; an application requiring login reports missing credentials or disabled sign-in with the Configuration steps needed to fix it.
+Credentials are stored locally in `config/credentials.json` with owner-only file permissions (0600) and are Git-ignored. This is a local plaintext file, **not Keychain storage**. The dashboard never returns the password in state or save responses. Credentials do not go into the answer bank, OpenRouter requests, result messages, or authentication error reports. No credentials are configured by default. Configuration displays login availability; an application requiring login reports missing credentials or disabled sign-in with the Configuration steps needed to fix it.
 
 Existing browser sessions are reused first. Recognized email/password forms and email-first then password flows are supported. Signup fills the shared account email, password/confirmation and explicitly supplied profile names. A failed login does not automatically create an account or retry credentials. Sibling tabs also stop after a rejected login or pending verification on that account host. Signup must be a clearly identified registration form; use the site’s Create Account link manually if sign-in is the initial screen. Unknown required fields, terms/consent, password resets, SSO, CAPTCHA, MFA and email verification require manual action. Disabled or missing credentials retain the existing manual handoff. Use `--visible --pause-on-unresolved` for an interactive CLI handoff; dashboard tabs remain open for review.
 
@@ -296,62 +296,25 @@ Run `npm run test:workday` for the dedicated local regression. This covers struc
 Resume-upload rerenders are checked with `npm run test:upload`. The uploader watches the attachment widget independently of file-input replacement; an unconfirmed or rejected upload is reported for review while other approved factual fields continue filling. Local fixtures cover form replacement and rejected uploads.
 
 
-## Optional LM Studio autofill and reliability checks
+## OpenRouter narrative drafting
 
-The dashboard’s **Configuration → Answer matching & LM Studio** selects **Without LLM** or
-**With LLM**. The default is deterministic only. Start LM Studio’s local server,
-click **Check connection & load models**, choose a chat model, and save. An empty
-model setting prefers the sole loaded chat model using LM Studio’s native model
-inventory; older servers can select the only available model. Multiple loaded
-models require an explicit choice. Settings persist in `output/dashboard-state.json`
-and apply to the next application. Queue work must be idle before settings change.
-The connection check lists models; it does not establish mapping accuracy.
+The dashboard uses OpenRouter only for work-history, project, and challenge narratives. Contact/profile answers remain deterministic and local; personal, demographic, work-authorization, clearance, salary, and other sensitive questions are never sent to an AI model. There is no local model fallback.
 
-CLI defaults are independent of the dashboard. Optionally copy
-`config/autofill.example.json` to `config/autofill.json`, then override per run:
+Set these environment variables in the same shell that starts Formwright:
 
 ```sh
-# Existing deterministic behavior, with no LLM requests:
-npm run run -- --url='APPLICATION_URL' --visible --autofill=deterministic
-
-# Deterministic matching first, then local semantic fallback:
-npm run run -- --url='APPLICATION_URL' --visible --autofill=llm \
-  --lmstudio-url=http://127.0.0.1:1234/v1 --lmstudio-model=MODEL_ID
+export OPENROUTER_API_KEY='your-key'
+export OPENROUTER_MODEL='provider/model-id'
+npm run dashboard
 ```
 
-The server URL accepts loopback HTTP endpoints ending in `/v1`. If your LM Studio
-server requires authentication, set `LMSTUDIO_API_KEY` in the environment before
-starting Formwright; it is never saved in dashboard state or sent to the browser.
-No SDK or new dependency is required. This integration follows LM Studio’s
-[Chat Completions](https://lmstudio.ai/docs/developer/openai-compat/chat-completions),
-[structured output](https://lmstudio.ai/docs/developer/openai-compat/structured-output),
-and [model inventory](https://lmstudio.ai/docs/developer/rest/list) APIs.
+The API key is read by the local server only and is never stored in dashboard state or sent to the browser. In **Story bank & AI**, confirm that Yuvaraj approves external processing before any narrative request can be sent. Revoking consent stops pending requests.
 
-The first semantic fallback supports ordinary names, contact details, city/state,
-postal codes and profile links. It shortlists up to eight approved candidate
-questions from the effective Answer Bank and profile. Only question metadata is
-sent to the model; the actual approved values remain inside Formwright. The model
-returns a candidate ID or abstains. Independent scope checks exclude immigration,
-authorization, salary, consent, demographics, employment history, education,
-references and other consequential screening. Exact approved deterministic answers
-for those fields continue to work. No model writes answers, controls the browser,
-learns aliases automatically, or establishes submission success.
+Résumé excerpts are extracted on the computer and start as pending stories. Yuvaraj must review, edit, and approve each story before the draft workflow may use it. For each eligible narrative question, Formwright selects one relevant approved story and sends the question, role title, and that story to OpenRouter. If no approved story is relevant, the field remains for manual completion; pending résumé text is never sent. Drafting pauses while you review/edit/approve or skip the answer in Formwright. Only an approved answer is inserted. If OpenRouter fails after one retry, the field remains for manual completion.
 
-Responses must be complete final JSON with exactly the expected keys, a supported
-status and a supplied candidate ID. Page options must match one approved value.
-Conflicting approved entries remain unresolved. Invalid JSON, truncated output,
-empty final answers, timeouts and connection errors leave fields for review and
-stop further inference for that application. A model which emits JSON only in its
-reasoning channel is unsupported for that request: use a chat model with a final
-JSON response or disable thinking in LM Studio. Formwright deliberately does not
-reinterpret reasoning as a final answer. Small-model quality must be measured;
-LM Studio notes that some models do not support structured output.
+Draft records and reviewed answers stay in the local application record until deleted. The dashboard enforces a 200-request daily ceiling. Local logs omit prompt contents and API keys. Form fields are not submitted by this integration; you review and submit each application yourself.
 
-Each application has a 12-call default limit and 15-second per-request timeout
-(configurable as `maxCalls` and `timeoutMs`). Resolution decisions are cached only
-within that application. Results record mode, model, call count and mapping/error
-outcomes in `autofill`; approved values are omitted from these new diagnostics.
-Application details show the engine and fallback errors.
+Use synthetic local forms and synthetic narratives to exercise the flow before using applicant data. OpenRouter model comparisons should use synthetic examples, score factual support/quality/latency/cost, and produce no real application submissions.
 
 The shared form engine now rediscovers controls and reads values after filling,
 retries a rejected or replaced field at most once, and counts fills only after
@@ -361,21 +324,16 @@ confirmation, sensitive-answer matching and final-submission checks still apply.
 
 ```sh
 npm run check
-npm run test:llm          # Mock provider contract and fail-closed checks; no model needed
-npm run test:robustness   # Offline Chromium recovery and on/off integration fixtures
-npm run test:verification # Delayed controls, resets, checkbox answers, and attachment rechecks
-npm run test:dashboard    # Queue, HTTP controls and actual mode-selector UI
+npm run test:resolver    # Explicit mappings only; no model requests
+npm run test:narrative   # Consent, OpenRouter contract and approval flow with a mocked provider
+npm run test:dashboard   # Queue, HTTP controls, consent UI and synthetic form review
+npm run test:ui          # Dashboard rendering and responsiveness
+npm run test:robustness  # Offline Chromium recovery
 
-# Paired deterministic/LLM evaluation with fictional data; no employer sites:
-npm run eval:llm -- --lmstudio-model=MODEL_ID
-# Short smoke test:
-npm run eval:llm -- --lmstudio-model=MODEL_ID --limit=3
+# Optional, explicit network test using only fictional data:
+export OPENROUTER_API_KEY='your-key'
+export OPENROUTER_MODEL_CANDIDATES='provider/model-a,provider/model-b'
+npm run eval:openrouter
 ```
 
-The evaluation uses 32 curated synthetic cases, reports correct/incorrect/abstained
-results by question group and p95 inference latency, and saves a timestamped JSON
-report under `output/`. Exit status 1 means an incorrect answer; status 2 means a
-provider/format failure. These fixtures test behavior and provide an initial
-comparison, not a production ATS accuracy benchmark. Build a reviewed dataset from
-actual unresolved questions before expanding semantic fallback to new categories.
-No employer application or resume upload is needed for these tests.
+The evaluation makes at most 15 requests for a shortlist of up to five models, using fictional questions and fictional evidence only. It writes a local mode-0600 report under `output/` with latency and any returned token/cost metadata. Fill in its human factual-support, answer-quality, and cost-review fields. It does not access résumés or employer forms and does not submit applications.

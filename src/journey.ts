@@ -15,7 +15,8 @@ async function signature(frame: ApplicationScope): Promise<string> {
     heading: [...document.querySelectorAll('h1,h2,h3,h4,legend,label,[role="heading"],[aria-current="step"]')].map(el => el.textContent?.trim()) }));
 }
 export async function fillJourney(page: Page, initial: ApplicationScope, profile: Profile, bank: AnswerBank,
-  initialATS: ATS | null, advance: boolean, maxSteps: number, handler?: HandoffHandler, resolver?: LocalAnswerResolver) {
+  initialATS: ATS | null, advance: boolean, maxSteps: number, handler?: HandoffHandler, resolver?: LocalAnswerResolver,
+  narrativeAnswer?: (field: import('./types.js').Field) => Promise<string | undefined>) {
   let scope = initial;
   let ats = initialATS;
   const filled = new Set<string>();
@@ -26,7 +27,7 @@ export async function fillJourney(page: Page, initial: ApplicationScope, profile
       scope = resumed;
     }
     ats = await detectFrameATS(scope) ?? ats;
-    const result = await fillApplication(scope, profile, bank, ats, resolver);
+    const result = await fillApplication(scope, profile, bank, ats, resolver, narrativeAnswer);
     result.filled.forEach(label => filled.add(label));
     const finish = () => ({ ...result, filled: [...filled], scope, ats, steps: step });
     if (result.missing.length || (await inspectVerification(page)).interactive) return finish();

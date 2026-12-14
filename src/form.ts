@@ -19,6 +19,7 @@ import { waitForFormStability } from './form-stability.js';
 import { phoneMatches } from './contact-matching.js';
 import { fillLeverLocation, leverLocationCommitted } from './lever-controls.js';
 import { annotateFields, adapterControl, adapterFor } from './simplify.js';
+import { isNarrativeField } from './narrative.js';
 
 async function resumeWidgetState(page: ApplicationScope, metadata: { selector: string; rootIndex: number; inputId: string; requireFilename: boolean }, filename: string) {
   return page.evaluate(({ selector, rootIndex, filename, inputId, requireFilename }) => {
@@ -324,7 +325,8 @@ export async function revealApplication(page: Page, ats?: ATS | null): Promise<v
   await page.waitForTimeout(400);
 }
 
-export async function fillApplication(page: ApplicationScope, profile: Profile, bank: AnswerBank, ats?: ATS | null, resolver?: LocalAnswerResolver): Promise<{
+export async function fillApplication(page: ApplicationScope, profile: Profile, bank: AnswerBank, ats?: ATS | null, resolver?: LocalAnswerResolver,
+  narrativeAnswer?: (field: Field) => Promise<string | undefined>): Promise<{
   filled: string[];
   missing: { label: string; type: string; options?: string[]; name?: string; id?: string; placeholder?: string; context?: string }[];
   resumeUploaded: boolean;
@@ -349,6 +351,19 @@ export async function fillApplication(page: ApplicationScope, profile: Profile, 
   await annotateFields(page, ats);
   if (adapterFor(ats)?.scopeSelector && !await page.locator('[data-ap-scope]').count()) throw new Error('Application dialog or form is not open');
   const workday = ats === 'Workday' ? await prepareWorkday(page, profile) : { filled: [], missing: [] };
+  // Draft eligible narrative answers before Formwright starts changing any
+  // employer fields. The review callback resolves only after the user approves
+  // the draft in the local dashboard.
+  const narrativeAnswers = new Map<string, string>();
+  const identity = (f: Field) => `${f.kind}:${f.label}:${f.name ?? ''}:${f.id ?? ''}:${f.instanceKey ?? ''}`;
+  if (narrativeAnswer) {
+    for (const field of await inspectFields()) {
+      if (field.workdayManaged || field.kind === 'file' || fieldAnswer(field, profile, bank) !== undefined ||
+          resolveApprovedAnswer(field.label, bank).status !== 'unmatched' || !isNarrativeField(field)) continue;
+      const answer = await narrativeAnswer(field);
+      if (answer) narrativeAnswers.set(identity(field), answer);
+    }
+  }
   const resumeUpload = await uploadResume(page, profile.resumePath);
   let resumeUploaded = resumeUpload.confirmed;
   await annotateFields(page, ats);
@@ -365,12 +380,13 @@ export async function fillApplication(page: ApplicationScope, profile: Profile, 
   let auditing = false;
   let settled = false;
   let recoveryIssue: string | undefined;
-  const identity = (f: Field) => `${f.kind}:${f.label}:${f.name ?? ''}:${f.id ?? ''}:${f.instanceKey ?? ''}`;
   const answerFor = async (f: Field) => {
     // Never turn a deterministic conflict into an LLM decision.
     if (resolveApprovedAnswer(f.label, bank).status === 'conflict') return undefined;
     const direct = fieldAnswer(f, profile, bank);
     if (direct !== undefined) return direct;
+    const drafted = narrativeAnswers.get(identity(f));
+    if (drafted !== undefined) return drafted;
     return resolver?.resolve(f);
   };
   // Re-inspect after each fill, because React/ATS forms may rerender controls.
@@ -418,7 +434,7 @@ export async function fillApplication(page: ApplicationScope, profile: Profile, 
   const missing: { label: string; type: string; options?: string[]; name?: string; id?: string; placeholder?: string; context?: string }[] = [...workday.missing, ...uploadErrors];
   if (!settled) missing.push({ label: recoveryIssue ?? 'Form recovery limit reached before a stable verification pass; review before continuing', type: 'recovery' });
   for (const f of finalFields) {
-    const expected = f.workdayManaged ? undefined : fieldAnswer(f, profile, bank) ?? resolved.get(identity(f));
+    const expected = f.workdayManaged ? undefined : fieldAnswer(f, profile, bank) ?? narrativeAnswers.get(identity(f)) ?? resolved.get(identity(f));
     const conflict = !f.workdayManaged && resolveApprovedAnswer(f.label, bank).status === 'conflict';
     if (!f.required && expected === undefined && !conflict) continue;
     const matches = expected !== undefined && await valueMatchesAnswer(page, f, expected, profile, resumeUploaded);

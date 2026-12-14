@@ -20,7 +20,6 @@ let remoteAnswer='Notion answer', notionOffline=false;
 const notionConfig={token:'DO-NOT-EXPOSE-THIS-TOKEN',dataSourceId:id,urlProperty:'URL',answerBank:{dataSourceId:id}};
 const question='Will you now or in the future require sponsorship?';
 globalThis.fetch=async (target, options) => {
-  if(String(target)==='http://127.0.0.1:1234/v1/models') return Response.json({data:[{id:'fixture-chat'}]});
   if(!String(target).startsWith('https://api.notion.com/')) return originalFetch(target,options);
   if(notionOffline) throw Error('Offline');
   if(String(target).endsWith('/query')) {
@@ -37,6 +36,7 @@ try {
   await writeFile('data/jobs.txt',url('file')+'\n');
   const { DashboardState }=await import('../dist/dashboard-state.js');
   const { createDashboardServer, startDashboard }=await import('../dist/dashboard.js');
+  const { NarrativeWorkflow }=await import('../dist/narrative.js');
   const { loadAnswerSnapshot }=await import('../dist/answer-source.js');
   const { saveResult }=await import('../dist/storage.js');
   const calls=[];let active=0,maxActive=0,release;
@@ -58,6 +58,7 @@ try {
   assert.equal(view.worker.paused,true);
   assert.equal(view.worker.autofill.mode,'deterministic');
   await state.settings(undefined,{mode:'llm',model:'fixture-chat'});
+  assert.equal((await state.view()).worker.autofill.mode,'deterministic','Legacy local-model settings migrate to deterministic matching');
   const added=await state.addUrls(`${url('a')}?utm_source=test\n${url('a')} ${url('b')}`);
   assert.equal(added.added,2);assert.equal((await state.view()).worker.queued,2);assert.equal(calls.length,0);
   await assert.rejects(state.addUrls(`${url('valid')} javascript:bad`));
@@ -66,8 +67,8 @@ try {
   await assert.rejects(state.settings(undefined,{mode:'deterministic'}),/current application/);
   await state.pause();release.resolve();release=undefined;
   await until(async()=>!(await state.view()).worker.running);
-  assert.equal(calls[0].autofill.mode,'llm');
-  assert.equal(calls[0].autofill.model,'fixture-chat');
+  assert.equal(calls[0].autofill.mode,'deterministic');
+  assert.equal(calls[0].autofill.model,'');
   assert.equal(calls.length,1,'Pause takes effect after the current job');
   assert.equal((await state.view()).worker.queued,1);
   await state.start();await until(async()=>!(await state.view()).worker.running);
@@ -99,13 +100,13 @@ try {
   await state.addUrls(url('restart'));const saved=JSON.parse(await readFile('output/dashboard-state.json','utf8'));
   saved.tasks.push({job:{url:url('interrupted')},state:'running',updatedAt:new Date().toISOString()});await writeFile('output/dashboard-state.json',JSON.stringify(saved));
   const restored=new DashboardState(processor);await restored.init();view=await restored.view();assert.equal(view.worker.paused,true);assert.equal(view.worker.queued,1);assert.equal(view.applications.find(job=>job.url===url('interrupted')).task.state,'interrupted');
-  assert.equal(view.worker.autofill.mode,'llm','Mode persists across restart');
-  assert.equal(view.worker.autofill.model,'fixture-chat');
+  assert.equal(view.worker.autofill.mode,'deterministic','Legacy local-model settings are not restored');
   const singleton = await startDashboard(0);
   try { await assert.rejects(startDashboard(0), /Another dashboard/); }
   finally { await singleton.shutdown(); }
   // Exercise the HTTP adapter with an isolated state and an ephemeral port.
-  server=createDashboardServer(restored);server.listen(0,'127.0.0.1');await once(server,'listening');
+  const narrative=new NarrativeWorkflow();await narrative.init();
+  server=createDashboardServer(restored,narrative);server.listen(0,'127.0.0.1');await once(server,'listening');
   const base=`http://127.0.0.1:${server.address().port}`;
   const html=await(await originalFetch(base)).text();const token=html.match(/name="formwright-token" content="([^"]+)"/)[1];
   assert.ok((await originalFetch(base+'/dashboard.js')).headers.get('content-security-policy').includes("script-src 'self'"));
@@ -127,9 +128,15 @@ try {
   assert.equal((await post('settings',{autofill:{mode:'invalid'}})).status,400);
   assert.equal((await post('settings',{autofill:{mode:'deterministic'}})).status,200);
   assert.equal((await restored.view()).worker.autofill.mode,'deterministic');
-  assert.equal((await post('lmstudio/check',{autofill:{mode:'llm',model:'fixture-chat'}})).status,200);
-  assert.equal((await post('lmstudio/check',{autofill:{baseUrl:'https://remote.example/v1'}})).status,400);
-  assert.equal((await post('lmstudio/check',{autofill:{}},{'X-Formwright-Token':''})).status,403);
+  assert.equal((await post('lmstudio/check',{autofill:{} })).status,400,'LM Studio endpoints are removed');
+  assert.equal((await post('narrative/consent',{enabled:true})).status,200);
+  assert.equal((await narrative.view()).consent,true,'External model processing requires an in-app consent action');
+  const storyResponse=await post('narrative/story',{title:'Synthetic platform migration',text:'A synthetic team migrated a fictional platform and reduced processing delays by 30 percent.',tags:['project','reliability'],source:'Synthetic test fixture'});
+  assert.equal(storyResponse.status,200);const story=(await storyResponse.json()).story;assert.equal(story.status,'pending');
+  assert.equal((await post('narrative/story',{...story,approve:true})).status,200);
+  assert.equal(narrative.view().stories[0].status,'approved');
+  assert.equal((await post('narrative/consent',{enabled:false})).status,200);
+  assert.equal((await narrative.view()).consent,false,'Consent can be revoked in-app');
   const rebinding=await new Promise(resolve=>{request(base+'/api/state',{headers:{Host:'foreign.example'}},response=>{response.resume();resolve(response.statusCode);}).end();});assert.equal(rebinding,403);
   assert.equal(JSON.stringify(await(await originalFetch(base+'/api/state')).json()).includes(notionConfig.token),false);
   // Drive the actual settings view against this local fixture dashboard.
@@ -150,20 +157,17 @@ try {
     assert.equal(await page.locator('#account-password').inputValue(),'');
     assert.equal((await restored.view()).config.data.account.username,'updated@fixture.test');
 
-    await page.getByText('Answer matching & LM Studio',{exact:true}).click();
-    await page.locator('#autofill-mode').selectOption('llm');
-    await page.locator('#lmstudio-check').click();
-    await page.waitForFunction(()=>document.querySelector('#lmstudio-model').value==='fixture-chat');
-    assert.match(await page.locator('#lmstudio-status').innerText(),/model/);
-    await page.getByRole('button',{name:'Save autofill settings',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('#feedback').textContent==='Autofill settings saved.');
-    assert.equal((await restored.view()).worker.autofill.mode,'llm');
-    assert.equal((await restored.view()).worker.autofill.model,'fixture-chat');
-    await page.locator('#autofill-mode').selectOption('deterministic');
-    await page.getByRole('button',{name:'Save autofill settings',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('#feedback').textContent==='Autofill settings saved.');
-    assert.equal((await restored.view()).worker.autofill.mode,'deterministic');
-    assert.deepEqual(errors,[],'Dashboard scripts render and mode controls work without runtime errors');
+    await page.getByRole('button',{name:'Story bank & AI',exact:true}).click();
+    assert.equal(await page.locator('#external-ai-consent').isChecked(),false);
+    assert.match(await page.locator('#narrative-provider').innerText(),/API key: missing/);
+    assert.equal(await page.locator('#story-list').getByText('Synthetic platform migration').count(),1);
+    await page.locator('#external-ai-consent').check();
+    await page.waitForFunction(()=>document.querySelector('#feedback').textContent==='External AI consent recorded.');
+    assert.equal(narrative.view().consent,true,'In-app checkbox records consent in local state');
+    await page.locator('#external-ai-consent').uncheck();
+    await page.waitForFunction(()=>document.querySelector('#feedback').textContent==='External AI consent revoked.');
+    assert.equal(narrative.view().consent,false,'In-app checkbox revokes consent');
+    assert.deepEqual(errors,[],'Dashboard scripts render story review and consent controls without runtime errors');
   } finally {await uiBrowser.close();}
   // Exercise the real shared runner offline: retained tabs, current answers, and no submit click.
   await rm('config/notion.json');
@@ -174,13 +178,21 @@ try {
   try {
     const context=await browser.newContext();let unexpected=0;let loadedInputs;
     const fixture='https://boards.greenhouse.io/fixture/jobs/123';
-    await context.route('**/*',route=>route.request().url()===fixture ? route.fulfill({contentType:'text/html',body:'<form id="application"><h2>Apply for this job</h2><label for="first_name">First name</label><input id="first_name" required><label for="last_name">Last name</label><input id="last_name" required><label for="email">Email</label><input id="email" type="email" required><label for="motivation">What motivates you about this role?</label><textarea id="motivation" required></textarea><label for="other">Other question?</label><input id="other" required><button type="button" onclick="window.didSubmit=true">Submit application</button></form>'}) : (unexpected++,route.abort()));
+    await context.route('**/*',route=>route.request().url()===fixture ? route.fulfill({contentType:'text/html',body:'<form id="application"><h2>Apply for this job</h2><label for="first_name">First name</label><input id="first_name" required><label for="last_name">Last name</label><input id="last_name" required><label for="email">Email</label><input id="email" type="email" required><label for="motivation">Describe a project challenge you solved</label><textarea id="motivation" required></textarea><label for="other">Other question?</label><input id="other" required><button type="button" onclick="window.didSubmit=true">Submit application</button></form>'}) : (unexpected++,route.abort()));
     let filled;
-    await runJobs(new Set(['--visible','--advance']),{context,jobs:[{url:fixture}],applicationAnswers:{'What motivates you about this role?':'An explicit answer for this application','Other question?':'Must not override approved config'},waitForReview:false,onResult:result=>{filled=result;},onInputs:(_profile,answers)=>{loadedInputs=answers;}});
+    let releaseNarrative;
+    const running=runJobs(new Set(['--visible','--advance']),{context,jobs:[{url:fixture}],applicationAnswers:{'Other question?':'Must not override approved config'},waitForReview:false,onResult:result=>{filled=result;},onInputs:(_profile,answers)=>{loadedInputs=answers;},onNarrativeAnswer:(_job,_profile,field)=>{
+      assert.equal(field.label,'Describe a project challenge you solved');
+      return new Promise(resolve=>{releaseNarrative=resolve;});
+    }});
+    await until(()=>!!releaseNarrative);
+    assert.equal(await context.pages()[0].locator('#motivation').inputValue(),'','The employer narrative field stays empty while the draft is awaiting in-app approval');
+    releaseNarrative('Approved synthetic narrative answer');
+    await running;
     assert.equal(filled.status,'ready_for_review');assert.equal(loadedInputs.effective['Other question?'],'Local answer');
     assert.equal(context.pages().length,1,'Shared browser/tab remains open for review');
     assert.equal(await context.pages()[0].locator('#email').inputValue(),'alex@fixture.test');
-    assert.equal(await context.pages()[0].locator('#motivation').inputValue(),'An explicit answer for this application');
+    assert.equal(await context.pages()[0].locator('#motivation').inputValue(),'Approved synthetic narrative answer');
     assert.equal(await context.pages()[0].locator('#other').inputValue(),'Local answer','Approved config wins over application-specific input');
     assert.equal(await context.pages()[0].evaluate(()=>window.didSubmit||false),false);assert.equal(unexpected,0);
   } finally {await browser.close();}

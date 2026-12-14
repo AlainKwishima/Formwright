@@ -40,9 +40,9 @@ Manual links stay local; adding one does not create a Notion record. Notion jobs
 
 In **Applications**, check individual rows or use **Select page**. Select page affects only eligible rows on the current page, up to 50 rows. Open **Review queue** to inspect the batch; clear a checkbox to leave a job tracked without running it. Search and filters can hide selected jobs, so review the queue before starting.
 
-In **Configuration**, begin with **Applications to fill at once = 1** and **Without LLM: deterministic only**. **Continue between application steps** allows supported Continue/Next controls, up to eight steps, stopping at unanswered questions or final review. With continuation off, handle subsequent steps yourself in the browser.
+In **Configuration**, begin with **Applications to fill at once = 1**. **Continue between application steps** allows supported Continue/Next controls, up to eight steps, stopping at unanswered questions or final review. With continuation off, handle subsequent steps yourself in the browser.
 
-Shared website credentials and LM Studio are optional. Existing browser sessions are tried first. Enable automatic login only for hostnames you explicitly allow; CAPTCHA, MFA and email verification still need you. Model connection checks do not establish answer-matching accuracy. See the [usage reference](USAGE.md) before enabling either feature.
+Shared website credentials and OpenRouter narrative drafting are optional. Existing browser sessions are tried first. Enable automatic login only for hostnames you explicitly allow; CAPTCHA, MFA and email verification still need you. For narrative drafting, configure the server environment, then record Yuvaraj’s consent and approve verified stories in **Story bank & AI**. See the [usage reference](USAGE.md) before enabling either feature.
 
 ## 4. Run autofill
 

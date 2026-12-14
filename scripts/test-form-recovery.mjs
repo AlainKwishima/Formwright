@@ -36,8 +36,8 @@ try {
   assert.equal(await page.locator('#code').inputValue(),'');assert.equal(calls,0);
   const on=new LocalAnswerResolver({...defaultAutofillSettings,mode:'llm',model:'fixture'},profile,{});
   result=await fillApplication(page,profile,{},undefined,on);
-  assert.equal(await page.locator('#code').inputValue(),profile.github);assert.equal(calls,1);
-  assert.ok(result.filled.includes('Your code hosting profile'));assert.equal(result.missing.length,1);assert.equal(result.missing[0].id,'immigration');assert.equal(await page.locator('#immigration').inputValue(),'');
+  assert.equal(await page.locator('#code').inputValue(),'');assert.equal(calls,0,'Legacy local-model configuration cannot trigger a model request');
+  assert.equal(result.missing.length,2);assert.equal(result.missing.some(field=>field.id==='code'),true);assert.equal(result.missing.some(field=>field.id==='immigration'),true);assert.equal(await page.locator('#immigration').inputValue(),'');
   assert.equal(await page.evaluate(()=>window.didSubmit||false),false);assert.equal(unexpected,0);
-  console.log('PASS: stale-value correction, bounded retry, rerender recovery, conditional discovery, unknown required defaults, verified fill counts, LLM on/off integration, critical question guard, no employer requests or submission.');
+  console.log('PASS: stale-value correction, bounded retry, rerender recovery, conditional discovery, unknown required defaults, verified fill counts, deterministic/manual fallback, critical question guard, no model or employer requests and no submission.');
 } finally {globalThis.fetch=originalFetch;await browser.close();}

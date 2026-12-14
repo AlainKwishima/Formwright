@@ -21,6 +21,7 @@ import { submitAndVerify } from './form.js';
 import { inspectVerification } from './verification.js';
 import { findApplicationScope, saveDetectionDiagnostics } from './form-detection.js';
 import type { JobResult, Profile, QueuedJob } from './types.js';
+import type { Field } from './types.js';
 
 async function readJSON<T>(file: string): Promise<T> {
   return JSON.parse(await fs.readFile(file, 'utf8')) as T;
@@ -35,6 +36,7 @@ export async function runJobs(args: Set<string>, options: {
   waitForReview?: boolean;
   onResult?: (result: JobResult) => void;
   onInputs?: (profile: Profile, answers: AnswerSnapshot) => void;
+  onNarrativeAnswer?: (job: QueuedJob, profile: Profile, field: Field) => Promise<string | undefined>;
 } = {}) {
   const concurrency = concurrencyFromArgs(args);
   const submit = args.has('--submit');
@@ -143,7 +145,8 @@ export async function runJobs(args: Set<string>, options: {
         }
         // Fill FIRST. A passive/invisible reCAPTCHA widget does not prevent
         // ordinary form filling, and should not block a dry run.
-        const journey = await fillJourney(page, scope, profile, answers, ats, advance, maxSteps, handleHandoff, resolver);
+        const journey = await fillJourney(page, scope, profile, answers, ats, advance, maxSteps, handleHandoff, resolver,
+          options.onNarrativeAnswer ? field => options.onNarrativeAnswer!(job, profile, field) : undefined);
         const { filled, missing } = journey;
         ats = journey.ats;
         const verification = await inspectVerification(page);

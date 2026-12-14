@@ -17,7 +17,7 @@ Formwright uses Playwright to open application forms and fill supported fields f
 - **Handle missing answers.** See which applications need attention, add answers and queue a retry.
 - **Track your progress.** Record application statuses locally or sync them with your Notion pipeline.
 
-The dashboard runs on your computer. Notion and local models through LM Studio are optional.
+The dashboard and browser automation run on your computer. Open-ended narrative drafts use OpenRouter only after in-app consent. Known profile answers use deterministic local mappings; there is no local AI model fallback.
 
 ## Get started
 
@@ -52,6 +52,10 @@ npm run dashboard
 ```
 
 Open **[http://127.0.0.1:4318](http://127.0.0.1:4318)** and check **Answers & profile** before your first run.
+
+### 4. Configure narrative drafting (optional)
+
+Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` in the environment used to start the dashboard. The key is read only by the local server process; never put it in the browser, a repository file, or an employer form. Open **Story bank & AI** to review résumé excerpts locally, approve verified stories, and explicitly record Yuvaraj’s consent before a narrative request is sent to OpenRouter. Every draft pauses for your review before Formwright fills that answer. If OpenRouter is unavailable, the answer stays manual.
 
 ## How it works
 
@@ -102,7 +106,7 @@ Fixes and contributions are welcome too. See [CONTRIBUTING.md](CONTRIBUTING.md).
 | --- | --- |
 | [First application](docs/GETTING_STARTED.md) | Setup, running a queue and recovering from problems |
 | [Notion integration](docs/NOTION.md) | Connecting a pipeline and approved answer bank; optional GPT Web workflow |
-| [Usage reference](docs/USAGE.md) | CLI commands, concurrency, optional account login and LM Studio settings |
+| [Usage reference](docs/USAGE.md) | CLI commands, concurrency, optional account login and OpenRouter narrative settings |
 | [Implementation notes](docs/IMPLEMENTATION.md) | Architecture, current behavior and development direction |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | Dependencies and optional locally imported compatibility data |
 

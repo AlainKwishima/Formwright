@@ -9,7 +9,8 @@ async function walk(dir){for(const entry of await readdir(dir,{withFileTypes:tru
 for(const dir of roots)await walk(dir);
 for(const file of await readdir('config'))if(file.endsWith('.example.json'))files.push('config/'+file);
 files.push('data/jobs.example.txt');
-const forbidden=/(^|\/)(node_modules|output|resumes|\.browser|\.env[^/]*|\.mcp[^/]*|\.playwright-cli)(\/|$)|^config\/(?![^/]+\.example\.json$)|^data\/(?!jobs\.example\.txt$)|\.(pdf|docx|pem|p12|pfx|key|log|bak|backup)$/i;
+files.push('data/job-metadata.example.json');
+const forbidden=/(^|\/)(node_modules|output|resumes|\.browser|\.env[^/]*|\.mcp[^/]*|\.playwright-cli)(\/|$)|^config\/(?![^/]+\.example\.json$)|^data\/(?!jobs\.example\.txt$|job-metadata\.example\.json$)|\.(pdf|docx|pem|p12|pfx|key|log|bak|backup)$/i;
 function inspect(file,text){
   if(forbidden.test(file))throw Error(`Private file in public source: ${file}`);
   // Never echo matched values. Fixtures may contain explicitly fictional tokens.

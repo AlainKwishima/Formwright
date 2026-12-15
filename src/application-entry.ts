@@ -3,6 +3,7 @@ import type { Page, Frame, Locator } from 'playwright';
 import type { ATS } from './types.js';
 import { adapterControl, detectFrameATS } from './simplify.js';
 import { boardFromUrl, isJobDetail, isYCJobListing } from './sites.js';
+import { detectATS } from './detect.js';
 import { inspectVerification } from './verification.js';
 
 export class ApplicationHandoff extends Error {
@@ -99,6 +100,14 @@ async function applicationReady(frame: Frame, ats: ATS | null): Promise<boolean>
   const root = await frame.locator('[data-ap-scope]').count() ? frame.locator('[data-ap-scope]') : frame.locator('html');
   const fields = root.locator('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),select,textarea,[role="combobox"],[role="radio"],[role="checkbox"],[role="switch"],[role="listbox"],[aria-pressed]').filter({ visible: true });
   if (await fields.count() >= 2) return true;
+  const establishedForm = await frame.evaluate(() => [...document.querySelectorAll('form')].some(form => {
+    if (!form.getClientRects().length || getComputedStyle(form).visibility === 'hidden') return false;
+    const heading = [...form.querySelectorAll('h1,h2,h3,[role="heading"]')].map(el => el.textContent || '').join(' ');
+    const controls = form.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),select,textarea,[role="combobox"]');
+    const submit = form.querySelector('button[type="submit"],input[type="submit"]');
+    return /\bapplication\b/i.test(heading) && controls.length > 0 && !!submit && !!submit.getClientRects().length;
+  })).catch(() => false);
+  if (establishedForm) return true;
   if (await adapterControl(frame, ats, 'continue') || await adapterControl(frame, ats, 'submit')) return true;
   return await root.getByRole('button', { name: /^(submit application|submit your application|send application)$/i }).filter({ visible: true }).count() === 1;
 }
@@ -128,7 +137,13 @@ export async function openApplication(initial: Page, initialATS: ATS | null, han
     const board = boardFromUrl(page.url());
     if (board && !isJobDetail(page.url())) throw new ApplicationHandoff('navigation', 'Use a specific job listing URL, rather than a job search or board homepage.');
     let detected: ATS | null = null;
-    for (const frame of page.frames()) { detected = await detectFrameATS(frame); if (detected) break; }
+    for (const frame of page.frames()) {
+      // A popup or same-tab redirect can leave LinkedIn/the employer portal
+      // and land directly on an ATS URL. Check built-in URL detection as well
+      // as imported embedded-form rules before carrying the old ATS forward.
+      detected = detectATS(frame.url()) ?? await detectFrameATS(frame);
+      if (detected) break;
+    }
     ats = detected ?? (board || ats);
     const scope = await findApplicationScope(page, 250, ats);
     // A real form or review stage is ready; an empty shell or one newsletter

@@ -23,6 +23,9 @@ export function isYCJobListing(raw: string): boolean {
   catch { return false; }
 }
 export const siteAdapters: Record<string, Adapter> = {
+  AshbyHQ: {
+    scopeSelector: 'form:has(button.ashby-application-form-submit-button), [aria-labelledby="job-application-form"]'
+  },
   Lever: {
     scopeSelector: 'form:has(#btn-submit), .application-form:has(#btn-submit)',
     trackedInputSelectors: [

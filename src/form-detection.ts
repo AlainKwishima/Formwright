@@ -12,6 +12,7 @@ type Probe = {
   forms: number;
   hasIdentityLabels: boolean;
   hasApplicationText: boolean;
+  hasEstablishedApplicationForm: boolean;
   sampleFields: Array<{ tag: string; type: string; id: string; name: string; role: string; placeholder: string }>;
 };
 
@@ -30,11 +31,19 @@ async function probeFrame(frame: Frame): Promise<Probe | null> {
       const text = document.body?.innerText ?? '';
       const hasIdentityLabels = /first\s*name/i.test(text) && /last\s*name/i.test(text) && /e-?mail/i.test(text);
       const hasApplicationText = /apply for this job|apply for this position|submit application|submit your application/i.test(text);
+      const hasEstablishedApplicationForm = [...document.querySelectorAll('form')].some(form => {
+        if (!form.getClientRects().length || getComputedStyle(form).visibility === 'hidden') return false;
+        const heading = [...form.querySelectorAll('h1,h2,h3,[role="heading"]')].map(el => el.textContent || '').join(' ');
+        const fields = form.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),select,textarea,[role="combobox"]');
+        const submit = form.querySelector('button[type="submit"],input[type="submit"]');
+        return /\bapplication\b/i.test(heading) && fields.length > 0 && !!submit && !!submit.getClientRects().length;
+      });
       return {
         visibleFields: visible.length,
         forms: document.querySelectorAll('form').length,
         hasIdentityLabels,
         hasApplicationText,
+        hasEstablishedApplicationForm,
         sampleFields: controls.slice(0, 30).map(el => ({
           tag: el.tagName.toLowerCase(), type: (el as HTMLInputElement).type || '',
           id: el.id, name: el.getAttribute('name') ?? '',
@@ -63,7 +72,7 @@ export async function findApplicationScope(page: Page, timeoutMs = 15000, expect
       }
       const probe = await probeFrame(frame);
       if (!probe) continue;
-      if (probe.visibleFields >= 3 && (probe.hasIdentityLabels || (probe.hasApplicationText && probe.visibleFields >= 6))) {
+      if (probe.hasEstablishedApplicationForm || (probe.visibleFields >= 3 && (probe.hasIdentityLabels || (probe.hasApplicationText && probe.visibleFields >= 6)))) {
         return frame;
       }
     }

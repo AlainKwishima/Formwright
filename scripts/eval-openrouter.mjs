@@ -18,7 +18,7 @@ async function call(model,fixture){
   for(let attempt=0;attempt<2;attempt++){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25_000),started=performance.now();
     try{
-      const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',redirect:'error',signal:controller.signal,headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'http://127.0.0.1:4318','X-Title':'Formwright synthetic model evaluation'},body:JSON.stringify({model,temperature:.2,max_tokens:400,messages:[
+      const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',redirect:'error',signal:controller.signal,headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json','HTTP-Referer':'http://127.0.0.1:4318','X-Title':'Formwright synthetic model evaluation'},body:JSON.stringify({model,temperature:.2,max_tokens:1200,messages:[
         {role:'system',content:'Draft truthful synthetic job-application examples. Use only the fictional facts given. Never invent tools, numbers, employers or outcomes. If evidence is insufficient, say the applicant needs to provide more information.'},
         {role:'user',content:`Synthetic question: ${fixture.question}\nSynthetic role: ${fixture.role}\nFictional evidence: ${fixture.context}\nDraft a concise first-person answer. Return only the answer.`}
       ]})});
